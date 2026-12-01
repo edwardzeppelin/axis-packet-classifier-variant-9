@@ -1,0 +1,24 @@
+variant=09
+module=axis_packet_classifier
+top_entity=dut_dcp
+fpga_part=xc7a200tsbg484-1
+synthesis_mode=out_of_context
+hdl_standard=VHDL-93
+clock_period_ns=10.000
+functional_netlist_exported=1
+generated_utc=2026-09-07T13:08:39Z
+G_AXIS_DATA_WIDTH=128
+G_TUSER_WIDTH=16
+G_AXI_ADDR_WIDTH=12
+G_RULE_COUNT=4
+G_MAX_PACKET_BEATS=128
+G_FIRST_BYTE_MSB=TRUE
+vivado_version_begin
+Vivado v2025.1 (64-bit)
+SW Build 6140274 on Wed May 21 22:58:25 MDT 2025
+IP Build 6138677 on Thu May 22 03:10:11 MDT 2025
+Tool Version Limit: 2025.05
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
+Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+SharedData Build 6139179 on Tue May 20 17:58:58 MDT 2025
+vivado_version_end

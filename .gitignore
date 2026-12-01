@@ -1,0 +1,58 @@
+# --- Operating system ---
+.DS_Store
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/
+
+# --- Python ---
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# --- Vivado / Xilinx project and build artifacts ---
+*.xpr
+*.xpr.*
+*.srcs/
+*.ip_user_files/
+*.runs/
+*.hw/
+*.bin
+*.bit
+*.ltx
+*.jou
+*.str
+*.log
+*.wdb
+*.wcfg
+*.vcd
+
+# Xilinx simulation
+xsim.dir/
+xsim.dir/**/
+work/
+
+# VHDL / simulation compilation
+*.cf
+*.o
+*.vho
+*.vhi
+
+# Build artifacts
+build/
+**/build/
+
+# Temporary / editor files
+*.tmp
+*.bak
+*.swp
+*~
+*.tcl~
+
+# IDE
+.vscode/
+.idea/
+*.code-workspace
+
+# Оригинал документации (шаблон) — не включать в репозиторий
+SoCLabish.docx
