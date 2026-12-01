@@ -56,3 +56,6 @@ build/
 
 # Оригинал документации (шаблон) — не включать в репозиторий
 SoCLabish.docx
+
+# examples folder
+examples_(ONLY_FOR_REFERENCE)
