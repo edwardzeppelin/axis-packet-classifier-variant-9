@@ -12,7 +12,7 @@ set cfg(netlist) {}
 set cfg(part) xc7a200tsbg484-1
 
 # A finite initial run; the supplied TB only generates clock and reset.
-set cfg(runtime) 100us
+set cfg(runtime) 1000us
 
 # Optional student packages/helpers, in dependency order, before the main TB.
 # Example: set cfg(extra_tb) [list tb/my_model_pkg.vhd tb/my_drivers_pkg.vhd]

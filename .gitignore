@@ -58,4 +58,13 @@ build/
 SoCLabish.docx
 
 # examples folder
-examples_(ONLY_FOR_REFERENCE)
+examples_(ONLY_FOR_REFERENCE)/
+examples_for_help/
+
+screens/
+original_files_variant9
+AXIS_help.md
+found_errors.md
+found_errors_2.md
+help.md
+output-06122026-2244.txt
