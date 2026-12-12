@@ -1569,9 +1569,8 @@ BEGIN
     -- В декларативную часть p_stim добавить:
     -- VARIABLE aw1, w1, aw2, w2, b1, b2 : BOOLEAN;
 
-    begin_test(6, "Err#6: AW/W ready independence probe (IF-03)");
-    -- P1: адрес БЕЗ данных. По IF-03 каналы независимы: slave обязан принять
-    -- адрес (AWREADY=1) при WVALID=0 в течение окна наблюдения.
+    begin_test(6, "Err#6: AW/W ready cross-dependence (IF-03)");
+    -- P1: адрес БЕЗ данных. AWREADY обязан подняться независимо от WVALID.
     WAIT UNTIL falling_edge(clk);
     s_axi_awaddr <= X"10C"; s_axi_awprot <= "000"; s_axi_awvalid <= '1';
     s_axi_wvalid <= '0'; s_axi_bready <= '0'; s_axi_rready <= '0';
@@ -1584,20 +1583,21 @@ BEGIN
       END IF;
     END LOOP;
     check(aw1, "P1 AW accepted while WVALID=0 (AWREADY cycles=" & INTEGER'IMAGE(cyc) & ")");
-    -- доводим запись: данные приходят позже; уйти обязаны в адрес из AW
+    -- Легальное завершение: AW держим, добавляем W; снятия строго на handshake.
     s_axi_wdata <= X"12345678"; s_axi_wstrb <= "1111"; s_axi_wvalid <= '1';
     w1 := FALSE; b1 := FALSE; cyc := 0;
-    WHILE NOT (w1 AND b1) AND cyc <= C_TIMEOUT LOOP
+    WHILE NOT (aw1 AND w1 AND b1) AND cyc <= C_TIMEOUT LOOP
       WAIT UNTIL rising_edge(clk);
-      IF s_axi_wvalid = '1' AND s_axi_wready = '1' THEN w1 := TRUE; s_axi_wvalid <= '0'; END IF;
+      IF s_axi_awvalid = '1' AND s_axi_awready = '1' THEN aw1 := TRUE; s_axi_awvalid <= '0'; END IF;
+      IF s_axi_wvalid  = '1' AND s_axi_wready  = '1' THEN w1  := TRUE; s_axi_wvalid  <= '0'; END IF;
       IF s_axi_bvalid = '1' THEN s_axi_bready <= '1'; END IF;
       IF s_axi_bvalid = '1' AND s_axi_bready = '1' THEN b1 := TRUE; END IF;
       cyc := cyc + 1;
     END LOOP;
     s_axi_bready <= '0';
-    check(w1 AND b1, "P1 write completed after late W");
-    axi_rd(X"10C", d); check(d = X"12345678", "P1 data landed at AW address, got " & hex32(d));
-    -- P2: данные БЕЗ адреса: WREADY обязан подняться при AWVALID=0
+    check(w1 AND b1, "P1 write completed once W joined");
+    axi_rd(X"10C", d); check(d = X"12345678", "P1 data landed, got " & hex32(d));
+    -- P2: данные БЕЗ адреса. WREADY обязан подняться независимо от AWVALID.
     WAIT UNTIL falling_edge(clk);
     s_axi_wdata <= X"9ABCDEF0"; s_axi_wstrb <= "1111"; s_axi_wvalid <= '1';
     s_axi_awvalid <= '0';
@@ -1610,17 +1610,18 @@ BEGIN
     check(w1, "P2 W accepted while AWVALID=0 (WREADY cycles=" & INTEGER'IMAGE(cyc) & ")");
     s_axi_awaddr <= X"10C"; s_axi_awvalid <= '1';
     aw1 := FALSE; b1 := FALSE; cyc := 0;
-    WHILE NOT (aw1 AND b1) AND cyc <= C_TIMEOUT LOOP
+    WHILE NOT (aw1 AND w1 AND b1) AND cyc <= C_TIMEOUT LOOP
       WAIT UNTIL rising_edge(clk);
       IF s_axi_awvalid = '1' AND s_axi_awready = '1' THEN aw1 := TRUE; s_axi_awvalid <= '0'; END IF;
+      IF s_axi_wvalid  = '1' AND s_axi_wready  = '1' THEN w1  := TRUE; s_axi_wvalid  <= '0'; END IF;
       IF s_axi_bvalid = '1' THEN s_axi_bready <= '1'; END IF;
       IF s_axi_bvalid = '1' AND s_axi_bready = '1' THEN b1 := TRUE; END IF;
       cyc := cyc + 1;
     END LOOP;
     s_axi_bready <= '0';
-    check(aw1 AND b1, "P2 write completed after late AW");
+    check(aw1 AND b1, "P2 write completed once AW joined");
     axi_rd(X"10C", d); check(d = X"9ABCDEF0", "P2 data landed, got " & hex32(d));
-    -- P3: контроль канала чтения: AR один
+    -- P3: контроль канала чтения (ожидается независимость).
     WAIT UNTIL falling_edge(clk);
     s_axi_araddr <= X"10C"; s_axi_arvalid <= '1'; s_axi_rready <= '0';
     aw1 := FALSE; cyc := 0;
