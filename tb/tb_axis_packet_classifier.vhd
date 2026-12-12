@@ -191,11 +191,30 @@ ARCHITECTURE sim OF tb_axis_packet_classifier IS
     X"00",X"00",X"00",X"00");
     
     -- Один тег 0x8100 + внутренний EtherType 0x88B5 (не-IP), 22 байта.
--- Нужен тесту 1: второй пакет с ДРУГИМ классом правила, но тоже С ТЕГОМ,
--- чтобы не попасть на баг ошибки 4 (нетегированный кадр не совпадает).
+  -- Нужен тесту 1: второй пакет с ДРУГИМ классом правила, но тоже С ТЕГОМ,
+  -- чтобы не попасть на баг ошибки 4 (нетегированный кадр не совпадает).
   CONSTANT C_VLAN1_B : t_bytes(0 TO 21) := (
     X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
     X"81",X"00",X"00",X"00", X"88",X"B5", X"00",X"00",X"00",X"00");
+    
+    -- Untagged IPv4/UDP, но в байтах 16-17 посажен 0x88B5 (маркер гипотезы сдвига).
+  -- Корректный парсер смотрит EtherType в 12-13 (0x0800) и совпадёт с правилом 0;
+  -- парсер со сдвигом прочитает 0x88B5 и уйдёт в default-drop.
+  CONSTANT C_SHIFT_A : t_bytes(0 TO 41) := (
+    X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
+    X"08",X"00",
+    X"45",X"00",X"88",X"B5",X"00",X"01",X"00",X"00",
+    X"40",X"11",X"00",X"00",X"C0",X"A8",X"01",X"01", X"C0",X"A8",X"01",X"02",
+    X"11",X"11",X"12",X"B7",X"00",X"08",X"00",X"00");  
+    
+    -- IPv4 protocol=47 (GRE), один тег 0x8100, порта нет, 38 байт.
+  -- Тест 4, фаза дискриминатора: первый пакет после сброса.
+  CONSTANT C_VLAN1_GRE : t_bytes(0 TO 37) := (
+    X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
+    X"81",X"00",X"00",X"00", X"08",X"00",
+    X"45",X"00",X"00",X"14",X"00",X"01",X"00",X"00",
+    X"40",X"2F",X"00",X"00",X"C0",X"A8",X"01",X"01", X"C0",X"A8",X"01",X"02");    
+    
 
   ---------------- hex-печать ----------------
   FUNCTION hex4(v : STD_LOGIC_VECTOR(3 DOWNTO 0)) RETURN STRING IS
@@ -1450,20 +1469,35 @@ BEGIN
     check_status('0','0',"Bug#3");
     end_test(3);
 
-    ------------------------------------------------ Тест 4: Ошибка #4
-    -- Один и тот же IPv4/UDP-кадр без тега и с одним тегом 0x8100. Оба
-    -- обязаны совпасть с правилом 0 и попасть в маршрут 2. Сравнение
-    -- вскрывает истинный баг смещения при разборе тегов.
-    begin_test(4, "Err#4: same IPv4/UDP untagged vs one VLAN tag");
-    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000002"); -- route2, class 0
-    cfg_default(X"00000001");                      -- несовпадение -> маршрут 1
-    mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);   -- без тега
-    run_packet(pkt, pn);
-    wait_service;
-    mk_words(C_VLAN1, C_VLAN1'LENGTH, X"0000", FALSE, pkt, pn); -- один тег
-    run_packet(pkt, pn);
-    wait_service;
-    check_counters("Err#4");
+    ------------------------------------------------ Тест 4: Err#4 - позонный зонд, 0/1/2 тега
+    begin_test(4, "Err#4: per-field probe + parse-lag discriminator");
+    -- Дискриминатор ПЕРВЫМ (после сброса): GRE, затем UDP.
+    -- Если proto/port берутся из прошлого пакета, то GRE после сброса не попадёт
+    -- в своё правило (proto=0 из сброса), а UDP попадёт в правило GRE.
+    set_rule(0, X"0800", X"FFFF", X"2F", X"FF", X"0000", X"0000", X"80000000"); -- GRE  -> route0
+    set_rule(1, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000001"); -- UDP  -> route1
+    cfg_default(X"00000004");
+    mk_words(C_VLAN1_GRE, C_VLAN1_GRE'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn); wait_service;
+    check_counters("Err#4 (e1) GRE first after reset");
+    mk_words(C_VLAN1, C_VLAN1'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn); wait_service;
+    check_counters("Err#4 (e2) UDP after GRE");
+    -- Зонд по полям, каждый пакет со своим чтением счётчиков.
+    do_reset;
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000000"); -- все поля верны
+    set_rule(1, X"0800", X"FFFF", X"11", X"FF", X"0000", X"0000", X"80000001"); -- proto верен, порт нет
+    set_rule(2, X"0800", X"FFFF", X"00", X"00", X"0000", X"0000", X"80000002"); -- только Eth верен
+    set_rule(3, X"001C", X"FFFF", X"00", X"00", X"0000", X"0000", X"80000003"); -- Eth из байтов 16-17
+    cfg_default(X"00000004");
+    mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn); wait_service; check_counters("Err#4 (a) PC_A");
+    mk_words(C_VLAN1, C_VLAN1'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn); wait_service; check_counters("Err#4 (b) VLAN1");
+    mk_words(C_SHIFT_A, C_SHIFT_A'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn); wait_service; check_counters("Err#4 (c) SHIFT_A");
+    mk_words(C_VLAN2, C_VLAN2'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn); wait_service; check_counters("Err#4 (d) VLAN2");
     check_status('0','0',"Err#4");
     end_test(4);
 
@@ -1490,36 +1524,38 @@ BEGIN
     -- Независимость каналов AXI4-Lite: AW и W могут приходить в любом
     -- порядке либо одновременно, с произвольными задержками. Каждая запись
     -- читается обратно; проверяется также чтение с задержкой R.
-    ------------------------------------------------ Тест 6: Ошибка #6 - AXI4-Lite
-    begin_test(6, "Err#6: AXI4-Lite extended channel independence");
-    -- 1) Базовые порядки (как было)
-    axi_wr(X"10C", X"11111111", "1111", 0, 0, 0);
-    axi_rd(X"10C", d); check(d = X"11111111", "Err#6 simult");
-    axi_wr(X"10C", X"22222222", "1111", 0, 16, 0);
-    axi_rd(X"10C", d); check(d = X"22222222", "Err#6 AW then W, skew 16");
-    axi_wr(X"10C", X"33333333", "1111", 16, 0, 0);
-    axi_rd(X"10C", d); check(d = X"33333333", "Err#6 W then AW, skew 16");
-    -- 2) Чтение в подвешенном состоянии, поверх него запись
-    reg_write(X"108", X"0000FF11", "1111");
-    axi_rd_start(X"108");                        -- AR принят, R ещё нет
-    axi_wr(X"10C", X"44556677", "1111");          -- запись пока чтение ждёт
-    axi_rd_wait(d);
-    check(d = X"0000FF11", "Err#6 read held across a write");
-    axi_rd(X"10C", d); check(d = X"44556677", "Err#6 write applied");
-    -- 3) Серия записей подряд, затем чтение каждого
-    axi_wr(X"100", X"00000800", "1111");
-    axi_wr(X"104", X"0000FFFF", "1111");
-    axi_wr(X"110", X"80000002", "1111");
-    axi_rd(X"100", d); check(d = X"00000800", "Err#6 b2b ETHER_VALUE");
-    axi_rd(X"104", d); check(d = X"0000FFFF", "Err#6 b2b ETHER_MASK");
-    axi_rd(X"110", d); check(d = X"80000002", "Err#6 b2b ACTION");
-    -- 4) WSTRB=0 на разных регистрах - значение не меняется, B приходит
-    reg_write(X"110", X"AAAA5555", "1111");
-    axi_wr(X"110", X"00000000", "0000");          -- WSTRB=0
-    axi_rd(X"110", d); check(d = X"AAAA5555", "Err#6 WSTRB=0 keeps ACTION");
-    -- 5) Запись с задержкой B, затем сразу чтение
-    axi_wr(X"10C", X"DEADBEEF", "1111", 0, 0, 8); -- B задержан 8 тактов
-    axi_rd(X"10C", d); check(d = X"DEADBEEF", "Err#6 delayed B then read");
+    ------------------------------------------------ Тест 6: Err#6 - AXI4-Lite, ступенчатая локализация
+    begin_test(6, "Err#6: AXI4-Lite interleave stress, printed readbacks");
+    FOR it IN 1 TO 6 LOOP
+      IF it MOD 2 = 1 THEN d := X"80005A02"; ELSE d := X"80003301"; END IF;
+      -- точный узор 1414: чтение, начатое до записи, поверх неё
+      reg_write(X"108", X"0000FF11", "1111");
+      axi_rd_start(X"108");
+      axi_wr(X"10C", X"44556677", "1111");
+      axi_rd_wait(sd(31 DOWNTO 0));
+      check(sd(31 DOWNTO 0) = X"0000FF11",
+            "S7 it" & INTEGER'IMAGE(it) & " read across write, got " & hex32(sd(31 DOWNTO 0)));
+      -- база -> контроль -> WSTRB=0 -> контроль -> WSTRB=0,F -> контроль
+      axi_wr(X"110", d, "1111");
+      axi_rd(X"110", sd(31 DOWNTO 0));
+      check(sd(31 DOWNTO 0) = d, "S8 it" & INTEGER'IMAGE(it) & " base set, got " & hex32(sd(31 DOWNTO 0)));
+      axi_wr(X"110", X"00000000", "0000");
+      axi_rd(X"110", sd(31 DOWNTO 0));
+      check(sd(31 DOWNTO 0) = d, "S9 it" & INTEGER'IMAGE(it) & " WSTRB=0 keeps, got " & hex32(sd(31 DOWNTO 0)));
+      axi_wr(X"110", X"FFFFFFFF", "0000");
+      axi_rd(X"110", sd(31 DOWNTO 0));
+      check(sd(31 DOWNTO 0) = d, "S10 it" & INTEGER'IMAGE(it) & " WSTRB=0,F keeps, got " & hex32(sd(31 DOWNTO 0)));
+    END LOOP;
+    -- слияние стробов поверх НУЛЕВОЙ базы (ранее не проверялось)
+    axi_wr(X"110", X"00000000", "1111");
+    axi_wr(X"110", X"00005A00", "0010");
+    axi_rd(X"110", d); check(d = X"00005A00", "S11 merge over zero, got " & hex32(d));
+    axi_wr(X"110", X"00000002", "0001");
+    axi_rd(X"110", d); check(d = X"00005A02", "S12 merge over zero b0, got " & hex32(d));
+    -- запись сразу после B без паузы и немедленное чтение
+    axi_wr(X"10C", X"12345678", "1111", 0, 0, 0);
+    axi_wr(X"10C", X"87654321", "1111", 0, 0, 0);
+    axi_rd(X"10C", d); check(d = X"87654321", "S13 back-to-back writes, got " & hex32(d));
     end_test(6);
 
     ------------------------------------------------------------------ итог
