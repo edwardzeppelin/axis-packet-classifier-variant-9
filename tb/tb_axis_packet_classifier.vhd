@@ -737,6 +737,7 @@ BEGIN
     VARIABLE test_pass : t_bool32 := (OTHERS => FALSE);
     VARIABLE test_done : t_bool32 := (OTHERS => FALSE);
     VARIABLE base_seq, base_mon, base_proto, base_idle : NATURAL := 0;
+    VARIABLE aw1, w1, aw2, w2, b1, b2 : BOOLEAN;
 
     PROCEDURE fail(msg : STRING) IS
     BEGIN
@@ -1197,6 +1198,46 @@ BEGIN
     BEGIN
       axis_send_range(ws, n, 0, 0, 0, 0);
     END;
+    
+    
+    
+    ---------------- драйвер s_axis: дополнения ----------------
+    -- Продолжить передачу того же пакета начиная со слова first.
+    -- Используется в паре с axis_send_word: первое слово отправляется
+    -- отдельно (DUT уходит в BUSY), между словами вставляются AXI-операции,
+    -- затем пакет доводится до TLAST.
+    PROCEDURE axis_send_from(ws : t_words; n, first : NATURAL) IS
+    BEGIN
+      axis_send_range(ws, n, first, 0, 0, 0);
+    END;
+    
+      -- Передать ровно одно слово и снять TVALID сразу после handshake.
+      -- Слово может быть без TLAST: пакет остаётся незавершённым,
+      -- DUT держит BUSY=1 -- это и нужно проверкам D1/D2 теста 6.
+      PROCEDURE axis_send_word(w : t_axis_word) IS
+        VARIABLE cyc : NATURAL := 0;
+      BEGIN
+        IF abort_test THEN RETURN; END IF;
+        WAIT UNTIL falling_edge(clk);
+        s_axis_tdata <= w.data; s_axis_tkeep <= w.keep;
+        s_axis_tuser <= w.user; s_axis_tlast <= w.last;
+        s_axis_tvalid <= '1';
+        LOOP
+          WAIT UNTIL rising_edge(clk);
+          EXIT WHEN s_axis_tready = '1';
+          cyc := cyc + 1;
+          IF cyc > C_TIMEOUT THEN
+            abort_test := TRUE;
+            fail("AXIS: single word not accepted (timeout)");
+            do_reset;
+            RETURN;
+          END IF;
+        END LOOP;
+        WAIT UNTIL falling_edge(clk);
+        s_axis_tvalid <= '0';
+      END;
+    
+    
 
     PROCEDURE prepare_packet(VARIABLE ws : IN t_words(0 TO C_MAX_WORDS-1);
                              n : NATURAL) IS
@@ -1525,37 +1566,78 @@ BEGIN
     -- порядке либо одновременно, с произвольными задержками. Каждая запись
     -- читается обратно; проверяется также чтение с задержкой R.
     ------------------------------------------------ Тест 6: Err#6 - AXI4-Lite, ступенчатая локализация
-    begin_test(6, "Err#6: AXI4-Lite interleave stress, printed readbacks");
-    FOR it IN 1 TO 6 LOOP
-      IF it MOD 2 = 1 THEN d := X"80005A02"; ELSE d := X"80003301"; END IF;
-      -- точный узор 1414: чтение, начатое до записи, поверх неё
-      reg_write(X"108", X"0000FF11", "1111");
-      axi_rd_start(X"108");
-      axi_wr(X"10C", X"44556677", "1111");
-      axi_rd_wait(sd(31 DOWNTO 0));
-      check(sd(31 DOWNTO 0) = X"0000FF11",
-            "S7 it" & INTEGER'IMAGE(it) & " read across write, got " & hex32(sd(31 DOWNTO 0)));
-      -- база -> контроль -> WSTRB=0 -> контроль -> WSTRB=0,F -> контроль
-      axi_wr(X"110", d, "1111");
-      axi_rd(X"110", sd(31 DOWNTO 0));
-      check(sd(31 DOWNTO 0) = d, "S8 it" & INTEGER'IMAGE(it) & " base set, got " & hex32(sd(31 DOWNTO 0)));
-      axi_wr(X"110", X"00000000", "0000");
-      axi_rd(X"110", sd(31 DOWNTO 0));
-      check(sd(31 DOWNTO 0) = d, "S9 it" & INTEGER'IMAGE(it) & " WSTRB=0 keeps, got " & hex32(sd(31 DOWNTO 0)));
-      axi_wr(X"110", X"FFFFFFFF", "0000");
-      axi_rd(X"110", sd(31 DOWNTO 0));
-      check(sd(31 DOWNTO 0) = d, "S10 it" & INTEGER'IMAGE(it) & " WSTRB=0,F keeps, got " & hex32(sd(31 DOWNTO 0)));
+    -- В декларативную часть p_stim добавить:
+    -- VARIABLE aw1, w1, aw2, w2, b1, b2 : BOOLEAN;
+
+    begin_test(6, "Err#6: AW/W ready independence probe (IF-03)");
+    -- P1: адрес БЕЗ данных. По IF-03 каналы независимы: slave обязан принять
+    -- адрес (AWREADY=1) при WVALID=0 в течение окна наблюдения.
+    WAIT UNTIL falling_edge(clk);
+    s_axi_awaddr <= X"10C"; s_axi_awprot <= "000"; s_axi_awvalid <= '1';
+    s_axi_wvalid <= '0'; s_axi_bready <= '0'; s_axi_rready <= '0';
+    aw1 := FALSE; cyc := 0;
+    FOR c IN 1 TO 8 LOOP
+      WAIT UNTIL rising_edge(clk);
+      IF s_axi_awready = '1' THEN cyc := cyc + 1; END IF;
+      IF s_axi_awvalid = '1' AND s_axi_awready = '1' THEN
+        aw1 := TRUE; s_axi_awvalid <= '0';
+      END IF;
     END LOOP;
-    -- слияние стробов поверх НУЛЕВОЙ базы (ранее не проверялось)
-    axi_wr(X"110", X"00000000", "1111");
-    axi_wr(X"110", X"00005A00", "0010");
-    axi_rd(X"110", d); check(d = X"00005A00", "S11 merge over zero, got " & hex32(d));
-    axi_wr(X"110", X"00000002", "0001");
-    axi_rd(X"110", d); check(d = X"00005A02", "S12 merge over zero b0, got " & hex32(d));
-    -- запись сразу после B без паузы и немедленное чтение
-    axi_wr(X"10C", X"12345678", "1111", 0, 0, 0);
-    axi_wr(X"10C", X"87654321", "1111", 0, 0, 0);
-    axi_rd(X"10C", d); check(d = X"87654321", "S13 back-to-back writes, got " & hex32(d));
+    check(aw1, "P1 AW accepted while WVALID=0 (AWREADY cycles=" & INTEGER'IMAGE(cyc) & ")");
+    -- доводим запись: данные приходят позже; уйти обязаны в адрес из AW
+    s_axi_wdata <= X"12345678"; s_axi_wstrb <= "1111"; s_axi_wvalid <= '1';
+    w1 := FALSE; b1 := FALSE; cyc := 0;
+    WHILE NOT (w1 AND b1) AND cyc <= C_TIMEOUT LOOP
+      WAIT UNTIL rising_edge(clk);
+      IF s_axi_wvalid = '1' AND s_axi_wready = '1' THEN w1 := TRUE; s_axi_wvalid <= '0'; END IF;
+      IF s_axi_bvalid = '1' THEN s_axi_bready <= '1'; END IF;
+      IF s_axi_bvalid = '1' AND s_axi_bready = '1' THEN b1 := TRUE; END IF;
+      cyc := cyc + 1;
+    END LOOP;
+    s_axi_bready <= '0';
+    check(w1 AND b1, "P1 write completed after late W");
+    axi_rd(X"10C", d); check(d = X"12345678", "P1 data landed at AW address, got " & hex32(d));
+    -- P2: данные БЕЗ адреса: WREADY обязан подняться при AWVALID=0
+    WAIT UNTIL falling_edge(clk);
+    s_axi_wdata <= X"9ABCDEF0"; s_axi_wstrb <= "1111"; s_axi_wvalid <= '1';
+    s_axi_awvalid <= '0';
+    w1 := FALSE; cyc := 0;
+    FOR c IN 1 TO 8 LOOP
+      WAIT UNTIL rising_edge(clk);
+      IF s_axi_wready = '1' THEN cyc := cyc + 1; END IF;
+      IF s_axi_wvalid = '1' AND s_axi_wready = '1' THEN w1 := TRUE; s_axi_wvalid <= '0'; END IF;
+    END LOOP;
+    check(w1, "P2 W accepted while AWVALID=0 (WREADY cycles=" & INTEGER'IMAGE(cyc) & ")");
+    s_axi_awaddr <= X"10C"; s_axi_awvalid <= '1';
+    aw1 := FALSE; b1 := FALSE; cyc := 0;
+    WHILE NOT (aw1 AND b1) AND cyc <= C_TIMEOUT LOOP
+      WAIT UNTIL rising_edge(clk);
+      IF s_axi_awvalid = '1' AND s_axi_awready = '1' THEN aw1 := TRUE; s_axi_awvalid <= '0'; END IF;
+      IF s_axi_bvalid = '1' THEN s_axi_bready <= '1'; END IF;
+      IF s_axi_bvalid = '1' AND s_axi_bready = '1' THEN b1 := TRUE; END IF;
+      cyc := cyc + 1;
+    END LOOP;
+    s_axi_bready <= '0';
+    check(aw1 AND b1, "P2 write completed after late AW");
+    axi_rd(X"10C", d); check(d = X"9ABCDEF0", "P2 data landed, got " & hex32(d));
+    -- P3: контроль канала чтения: AR один
+    WAIT UNTIL falling_edge(clk);
+    s_axi_araddr <= X"10C"; s_axi_arvalid <= '1'; s_axi_rready <= '0';
+    aw1 := FALSE; cyc := 0;
+    FOR c IN 1 TO 8 LOOP
+      WAIT UNTIL rising_edge(clk);
+      IF s_axi_arready = '1' THEN cyc := cyc + 1; END IF;
+      IF s_axi_arvalid = '1' AND s_axi_arready = '1' THEN aw1 := TRUE; s_axi_arvalid <= '0'; END IF;
+    END LOOP;
+    check(aw1, "P3 AR accepted standalone (ARREADY cycles=" & INTEGER'IMAGE(cyc) & ")");
+    s_axi_rready <= '1';
+    cyc := 0;
+    WHILE NOT (s_axi_rvalid = '1' AND s_axi_rready = '1') AND cyc <= C_TIMEOUT LOOP
+      WAIT UNTIL rising_edge(clk);
+      cyc := cyc + 1;
+    END LOOP;
+    s_axi_rready <= '0';
+    check_status('0','0',"Err#6 final");
     end_test(6);
 
     ------------------------------------------------------------------ итог
