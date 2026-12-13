@@ -23,7 +23,7 @@ ARCHITECTURE sim OF tb_axis_packet_classifier IS
   CONSTANT C_NO_PORT    : NATURAL := 99;
   CONSTANT C_WATCHDOG   : TIME    := 5 ms;
   CONSTANT C_TIMEOUT    : NATURAL := 4000;
-  CONSTANT C_LAST_TEST  : NATURAL := 6;   -- только 6 тестов
+  CONSTANT C_LAST_TEST  : NATURAL := 11;   -- только 6 тестов
 
   TYPE t_axis_word IS RECORD
     data : STD_LOGIC_VECTOR(127 DOWNTO 0);
@@ -213,7 +213,72 @@ ARCHITECTURE sim OF tb_axis_packet_classifier IS
     X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
     X"81",X"00",X"00",X"00", X"08",X"00",
     X"45",X"00",X"00",X"14",X"00",X"01",X"00",X"00",
-    X"40",X"2F",X"00",X"00",X"C0",X"A8",X"01",X"01", X"C0",X"A8",X"01",X"02");    
+    X"40",X"2F",X"00",X"00",X"C0",X"A8",X"01",X"01", X"C0",X"A8",X"01",X"02");
+    
+  CONSTANT C_PC_A_SWAP : t_bytes(0 TO 41) := (
+    X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
+    X"08",X"00",
+    X"45",X"00",X"00",X"1C",X"00",X"01",X"00",X"00",
+    X"40",X"2F",X"00",X"00",X"C0",X"11",X"01",X"01", X"C0",X"A8",X"01",X"02",
+    X"11",X"11",X"22",X"22",X"00",X"08",X"12",X"B7");   
+    
+        -- IPv6/UDP без тегов, 62 байта.
+    -- O=14 (слово 0, lane 14), Next Header=20 (слово 1, lane 4) - РАЗНЫЕ beats.
+    -- По PC-01: Next Header=O+6, порт=O+40+2..O+40+3.
+    CONSTANT C_V6 : t_bytes(0 TO 61) := (
+      X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
+      X"86",X"DD",
+      X"60",X"00",X"00",X"00",X"00",X"08",X"11",X"40",
+      X"C0",X"A8",X"01",X"01",X"00",X"00",X"00",X"00", X"00",X"00",X"00",X"00",
+      X"00",X"00",X"00",X"01", X"C0",X"A8",X"01",X"02",X"00",X"00",X"00",X"00",
+      X"00",X"00",X"00",X"00", X"00",X"00",X"00",X"02",
+      X"11",X"11",X"12",X"B7",X"00",X"08",X"00",X"00");
+    
+    -- IPv6/UDP с одним тегом 0x8100, 66 байт.
+    -- O=18 (слово 1, lane 2), Next Header=24 (слово 1, lane 8) - ОДИН beat.
+    CONSTANT C_VLAN1_V6 : t_bytes(0 TO 65) := (
+      X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
+      X"81",X"00",X"00",X"00", X"86",X"DD",
+      X"60",X"00",X"00",X"00",X"00",X"08",X"11",X"40",
+      X"C0",X"A8",X"01",X"01",X"00",X"00",X"00",X"00", X"00",X"00",X"00",X"00",
+      X"00",X"00",X"00",X"01", X"C0",X"A8",X"01",X"02",X"00",X"00",X"00",X"00",
+      X"00",X"00",X"00",X"00", X"00",X"00",X"00",X"02",
+      X"11",X"11",X"12",X"B7",X"00",X"08",X"00",X"00");
+      
+      -- 2 тега + IPv4/UDP, байт 18 = 0x45 (Version=4), байт 31 = 0x11 (Protocol=UDP)
+    -- При 2 тегах: O=22, но баг 4: парсер читает Version из байта 18 (O=18)
+    -- Если байт 18 = 0x45, Version=4, пакет валиден
+    -- Protocol на байт 31 (слово 1, lane 15) - последний байт слова
+    CONSTANT C_VLAN2_FIXED : t_bytes(0 TO 49) := (
+      X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
+      X"88",X"A8",X"00",X"00", X"81",X"00",X"45",X"00", X"08",X"00",
+      X"45",X"00",X"00",X"1C",X"00",X"01",X"00",X"00",
+      X"40",X"11",X"00",X"00",X"C0",X"A8",X"01",X"01", X"C0",X"A8",X"01",X"02",
+      X"11",X"11",X"12",X"B7",X"00",X"08",X"00",X"00");
+      
+      
+      -- 0 тегов, protocol НАСТОЯЩИЙ в байте 23 = 0x2F, но байт 7 (слово 0, lane 7,
+    -- т.е. lane (O+9) mod 16 внутри слова, где лежит O) заменён на 0x11.
+    -- Если парсер возьмёт protocol из слова с O по lane (O+9)%16 -> увидит 0x11.
+    -- Если возьмёт честно из байта 23 -> 0x2F. Если обнуляет -> 0x00.
+    CONSTANT C_PC_A_LANE7 : t_bytes(0 TO 41) := (
+      X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"11",X"00",X"00",X"00",X"02",
+      X"08",X"00",
+      X"45",X"00",X"00",X"1C",X"00",X"01",X"00",X"00",
+      X"40",X"2F",X"00",X"00",X"C0",X"A8",X"01",X"01", X"C0",X"A8",X"01",X"02",
+      X"11",X"11",X"12",X"B7",X"00",X"08",X"00",X"00");
+    
+    -- 2 тега, Version починен: байт 18 = 0x45 (туда смотрит проверка Version),
+    -- байт 22 = 0x45 как положено. Protocol = байт 31 = слово 1, lane 15
+    -- (поле ЗАКАНЧИВАЕТСЯ на последнем байте слова). Port 44-45 = слово 2.
+    CONSTANT C_VLAN2_VERFIX : t_bytes(0 TO 49) := (
+      X"02",X"00",X"00",X"00",X"00",X"01", X"02",X"00",X"00",X"00",X"00",X"02",
+      X"88",X"A8",X"00",X"00", X"81",X"00",X"45",X"00", X"08",X"00",
+      X"45",X"00",X"00",X"1C",X"00",X"01",X"00",X"00",
+      X"40",X"11",X"00",X"00",X"C0",X"A8",X"01",X"01", X"C0",X"A8",X"01",X"02",
+      X"11",X"11",X"12",X"B7",X"00",X"08",X"00",X"00");
+    
+     
     
 
   ---------------- hex-печать ----------------
@@ -738,6 +803,7 @@ BEGIN
     VARIABLE test_done : t_bool32 := (OTHERS => FALSE);
     VARIABLE base_seq, base_mon, base_proto, base_idle : NATURAL := 0;
     VARIABLE aw1, w1, aw2, w2, b1, b2 : BOOLEAN;
+    VARIABLE hit11, hitA8, hit00 : BOOLEAN;
 
     PROCEDURE fail(msg : STRING) IS
     BEGIN
@@ -1539,6 +1605,73 @@ BEGIN
     run_packet(pkt, pn); wait_service; check_counters("Err#4 (c) SHIFT_A");
     mk_words(C_VLAN2, C_VLAN2'LENGTH, X"0000", FALSE, pkt, pn);
     run_packet(pkt, pn); wait_service; check_counters("Err#4 (d) VLAN2");
+      ---------------- Фаза 3: локализация бага 5 (границы beat, значение protocol, гейт порта) ----------------
+      -- L1: SWAP-пакет: proto в байте 23 = 0x2F (GRE), в байте 27 = 0x11 (UDP);
+      -- кандидаты порта: байты 36-37 = 0x2222 (lane при O=14), 40-41 = 0x12B7 (lane при O=18).
+      -- Номер сработавшего правила = код гипотезы: 0 = spec; 1 = proto И порт из lane одного тега;
+      -- 2 = proto верен, но порт извлечён из lane O=14; 3 = то же из lane O=18.
+      do_reset;
+      set_rule(0, X"0800", X"FFFF", X"2F", X"FF", X"0000", X"FFFF", X"80000000");
+      set_rule(1, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000001");
+      set_rule(2, X"0800", X"FFFF", X"2F", X"FF", X"2222", X"FFFF", X"80000002");
+      set_rule(3, X"0800", X"FFFF", X"2F", X"FF", X"12B7", X"FFFF", X"80000003");
+      cfg_default(X"00000004");
+      mk_words(C_PC_A_SWAP, C_PC_A_SWAP'LENGTH, X"0000", FALSE, pkt, pn);
+      run_packet(pkt, pn);
+      wait_service;
+      FOR i IN 0 TO 3 LOOP
+        axi_rd(STD_LOGIC_VECTOR(to_unsigned(16#114# + i*16#20#, 12)), d);
+        REPORT "L1 HIT(" & INTEGER'IMAGE(i) & ") = " &
+               INTEGER'IMAGE(to_integer(unsigned(d))) SEVERITY NOTE;
+      END LOOP;
+      check_counters("L1 SWAP");
+      -- L2: прямое измерение значения protocol у untagged PC_A (маска FF, порт wildcard)
+      do_reset;
+      set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"0000", X"0000", X"80000000");
+      cfg_default(X"00000004");
+      mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+      run_packet(pkt, pn);
+      wait_service;
+      axi_rd(X"114", d); hit11 := (d = X"00000001");
+      do_reset;
+      set_rule(0, X"0800", X"FFFF", X"A8", X"FF", X"0000", X"0000", X"80000000");
+      cfg_default(X"00000004");
+      mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+      run_packet(pkt, pn);
+      wait_service;
+      axi_rd(X"114", d); hitA8 := (d = X"00000001");
+      do_reset;
+      set_rule(0, X"0800", X"FFFF", X"00", X"FF", X"0000", X"0000", X"80000000");
+      cfg_default(X"00000004");
+      mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+      run_packet(pkt, pn);
+      wait_service;
+      axi_rd(X"114", d); hit00 := (d = X"00000001");
+      REPORT "L2 untagged protocol pattern 0x11/0xA8/0x00 = " &
+             BOOLEAN'IMAGE(hit11) & "/" & BOOLEAN'IMAGE(hitA8) & "/" &
+             BOOLEAN'IMAGE(hit00) SEVERITY NOTE;
+      -- L3: гейт порта: при нераспознанном protocol порт обязан быть 0 (PC-02)
+      do_reset;
+      set_rule(0, X"0800", X"FFFF", X"00", X"00", X"0000", X"FFFF", X"80000000");
+      cfg_default(X"00000004");
+      mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+      run_packet(pkt, pn);
+      wait_service;
+      axi_rd(X"114", d);
+      REPORT "L3 port-zero rule hit = " & INTEGER'IMAGE(to_integer(unsigned(d))) SEVERITY NOTE;
+      check(d = X"00000001", "L3 untagged port forced to 0 (gate works)");
+      -- L4: контроль: та же пара правил GRE/UDP на кадрах с ОДНИМ тегом
+      do_reset;
+      set_rule(0, X"0800", X"FFFF", X"2F", X"FF", X"0000", X"FFFF", X"80000000");
+      set_rule(1, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000001");
+      cfg_default(X"00000004");
+      mk_words(C_VLAN1_GRE, C_VLAN1_GRE'LENGTH, X"0000", FALSE, pkt, pn);
+      run_packet(pkt, pn);
+      wait_service;
+      mk_words(C_VLAN1, C_VLAN1'LENGTH, X"0000", FALSE, pkt, pn);
+      run_packet(pkt, pn);
+      wait_service;
+      check_counters("L4 one-tag control");
     check_status('0','0',"Err#4");
     end_test(4);
 
@@ -1640,6 +1773,225 @@ BEGIN
     s_axi_rready <= '0';
     check_status('0','0',"Err#6 final");
     end_test(6);
+    
+    ------------------------------------------------ Тест 7: Err#5 - beat-boundary: protocol/Next Header не извлекается при 0 тегах
+    -- Проблема: при 0 тегах начало IP (O=14) в слове 0, а protocol (O+9=23) в слове 1.
+    -- Парсер не может прочитать protocol из другого слова → protocol=0x00.
+    -- При 1 теге O=18 (слово 1), protocol=27 (слово 1) - один beat → всё работает.
+    -- То же для IPv6: Next Header=O+6.
+    begin_test(7, "Err#5: beat-boundary - protocol/Next Header extraction");
+    
+    -- === Часть A: IPv4 ===
+    -- Правило 0: IPv4/UDP port 0x12B7 → route 0, class 0
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000000");
+    cfg_default(X"00000004");  -- default: drop (индекс 4)
+    
+    -- Пакет A1: untagged IPv4/UDP (C_PC_A, 42 байта)
+    -- O=14 (слово 0, lane 14), protocol=23 (слово 1, lane 7) → РАЗНЫЕ beats
+    -- Ожидание: правило 0 не сработает (protocol=0x00), пакет уйдёт в default → событие
+    mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    -- Проверка: должно быть событие (индекс 4, бит 31=0 → не invalid, просто default)
+    -- HIT_COUNTER(0) должен остаться 0
+    
+    -- Пакет A2: tagged IPv4/UDP (C_VLAN1, 46 байт, 1 тег 0x8100)
+    -- O=18 (слово 1, lane 2), protocol=27 (слово 1, lane 11) → ОДИН beat
+    -- Ожидание: правило 0 сработает → m_axis_0, HIT_COUNTER(0)+1
+    mk_words(C_VLAN1, C_VLAN1'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    -- Проверка: HIT_COUNTER(0) должен увеличиться на 1
+    
+    -- === Часть B: IPv6 ===
+    do_reset;
+    -- Правило 0: IPv6/UDP port 0x12B7 → route 0, class 0
+    set_rule(0, X"86DD", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000000");
+    cfg_default(X"00000004");  -- default: drop
+    
+    -- Пакет B1: untagged IPv6/UDP (C_V6, 62 байта)
+    -- O=14 (слово 0, lane 14), Next Header=20 (слово 1, lane 4) → РАЗНЫЕ beats
+    -- Ожидание: правило 0 не сработает (Next Header=0x00), пакет уйдёт в default → событие
+    mk_words(C_V6, C_V6'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    
+    -- Пакет B2: tagged IPv6/UDP (C_VLAN1_V6, 66 байт, 1 тег 0x8100)
+    -- O=18 (слово 1, lane 2), Next Header=24 (слово 1, lane 8) → ОДИН beat
+    -- Ожидание: правило 0 сработает → m_axis_0, HIT_COUNTER(0)+1
+    mk_words(C_VLAN1_V6, C_VLAN1_V6'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    
+    -- Итоговая проверка счётчиков
+    check_counters("Err#5 beat-boundary");
+    check_status('0','0',"Err#5");
+    end_test(7);
+    
+    ------------------------------------------------ Тест 8: Err#5 - граница слова внутри многобайтового поля (Port)
+    -- Проверяем: что если Port (2 байта) пересекает границу 128-битного слова?
+    -- Создаём пакет с 2 тегами, где байт 18 = 0x45 (Version=4), чтобы обойти баг 4.
+    -- При 2 тегах: O=22 (слово 1, lane 6), Protocol=31 (слово 1, lane 15 - последний байт слова)
+    -- Port при IHL=5: L4=42, Port=44-45 (слово 2, lane 12-13) - не пересекает границу.
+    -- Но Protocol на lane 15 - это граница между словами 1 и 2.
+    begin_test(8, "Err#5: word boundary inside multi-byte field");
+    
+    -- Правило 0: IPv4/UDP port 0x12B7 → route 0, class 0
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000000");
+    cfg_default(X"00000004");  -- default: drop
+    
+    -- Пакет: 2 тега, IP, байт 18 = 0x45 (чтобы Version читался как 4 из байта 18)
+    -- Protocol на байт 31 (lane 15 слова 1)
+    mk_words(C_VLAN2_FIXED, C_VLAN2_FIXED'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    
+    -- Ожидание: если Protocol на lane 15 читается корректно, пакет совпадёт с правилом 0
+    check_counters("Err#5 word boundary");
+    check_status('0','0',"Err#5");
+    end_test(8);
+    
+    ------------------------------------------------ Тест 9: Err#5 - protocol из байта 7 vs байта 23
+    -- Проверяем, читает ли парсер protocol из байта 7 (слово 0, lane 7) 
+    -- вместо байта 23 (слово 1, lane 7) при 0 тегах.
+    -- Также проверяем, что port = 0x0000 при 0 тегах - это следствие protocol=0x00.
+    begin_test(9, "Err#5: protocol from byte 7 vs byte 23");
+    
+    -- === Часть A: protocol из байта 7 или байта 23? ===
+    -- Пакет с 0 тегами:
+    -- Байт 7 = 0x11 (часть MAC-адреса, но поставим туда 0x11)
+    -- Байт 23 = 0x2F (GRE, правильная позиция protocol)
+    -- Если парсер читает из байта 7 → protocol = 0x11 → правило 0 сработает
+    -- Если парсер читает из байта 23 → protocol = 0x2F → правило 1 сработает
+    -- Если парсер не читает protocol → protocol = 0x00 → ни одно правило не сработает
+    
+    do_reset;
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"0000", X"FFFF", X"80000000"); -- protocol=0x11 → route 0
+    set_rule(1, X"0800", X"FFFF", X"2F", X"FF", X"0000", X"FFFF", X"80000001"); -- protocol=0x2F → route 1
+    cfg_default(X"00000004");  -- default: drop
+    
+    -- Создаём пакет с 0 тегами, где байт 7 = 0x11, байт 23 = 0x2F
+    -- C_PC_A: байт 7 = 0x01 (часть MAC), байт 23 = 0x11 (UDP)
+    -- Модифицируем: байт 7 = 0x11, байт 23 = 0x2F
+    mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+    pkt(0).data(127-8*7 DOWNTO 120-8*7) := X"11";  -- байт 7 = 0x11
+    pkt(1).data(127-8*7 DOWNTO 120-8*7) := X"2F";  -- байт 23 = 0x2F
+    run_packet(pkt, pn);
+    wait_service;
+    
+    -- Проверяем, какое правило сработало
+    axi_rd(X"114", d);
+    check(d = X"00000000", "A: rule 0 (protocol=0x11 from byte 7) HIT, got " & hex32(d));
+    axi_rd(X"134", d);
+    check(d = X"00000000", "A: rule 1 (protocol=0x2F from byte 23) HIT, got " & hex32(d));
+    -- Если оба счётчика = 0, то protocol = 0x00 (парсер не читает protocol)
+    
+    -- === Часть B: port при 0 тегах - следствие protocol=0x00? ===
+    -- Пакет с 0 тегами, protocol = 0x11 (UDP), port = 0x12B7
+    -- Если protocol извлекается корректно, то port должен извлекаться корректно
+    -- Если protocol = 0x00, то port = 0x0000 (гейт PC-02)
+    
+    do_reset;
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000000"); -- protocol=0x11, port=0x12B7 → route 0
+    cfg_default(X"00000004");  -- default: drop
+    
+    -- Стандартный пакет C_PC_A: protocol=0x11, port=0x12B7
+    mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    
+    -- Проверяем, сработало ли правило 0
+    axi_rd(X"114", d);
+    check(d = X"00000001", "B: rule 0 (protocol=0x11, port=0x12B7) HIT, got " & hex32(d));
+    -- Если HIT=0, то protocol или port не извлечены
+    
+    -- === Часть C: port при 1 теге - контроль ===
+    -- Пакет с 1 тегом, protocol = 0x11, port = 0x12B7
+    -- Должен сработать правило 0
+    
+    do_reset;
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000000"); -- protocol=0x11, port=0x12B7 → route 0
+    cfg_default(X"00000004");  -- default: drop
+    
+    mk_words(C_VLAN1, C_VLAN1'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    
+    axi_rd(X"114", d);
+    check(d = X"00000001", "C: rule 0 (1 tag, protocol=0x11, port=0x12B7) HIT, got " & hex32(d));
+    
+    check_status('0','0',"Err#5 final");
+    end_test(9);
+    
+    ------------------------------------------------ T-010: Err#5 - поле на последнем байте слова vs поле в следующем слове
+    begin_test(10, "Err#5: field ending at word last byte vs field in next word");
+    -- S1: 0 тегов. Protocol продолжится в слово 1, O лежит в слове 0.
+    -- Байт 7 (слово 0, lane 7) = 0x11, байт 23 (слово 1, lane 7) = 0x2F.
+    do_reset;
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"0000", X"0000", X"80000000"); -- proto=0x11 (lane7 слова O)
+    set_rule(1, X"0800", X"FFFF", X"2F", X"FF", X"0000", X"0000", X"80000001"); -- proto=0x2F (честный байт 23)
+    set_rule(2, X"0800", X"FFFF", X"00", X"FF", X"0000", X"0000", X"80000002"); -- proto=0x00 (обнуление)
+    cfg_default(X"00000004");
+    mk_words(C_PC_A_LANE7, C_PC_A_LANE7'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    FOR i IN 0 TO 2 LOOP
+      axi_rd(STD_LOGIC_VECTOR(to_unsigned(16#114# + i*16#20#, 12)), d);
+      REPORT "S1 HIT(" & INTEGER'IMAGE(i) & ") = " & INTEGER'IMAGE(to_integer(unsigned(d))) SEVERITY NOTE;
+    END LOOP;
+    check_counters("S1 lane7-vs-byte23");
+    -- S2: 2 тега, Version починен. Protocol = байт 31 = слово 1, lane 15
+    -- (поле заканчивается на ПОСЛЕДНЕМ байте слова O). Port 44-45 = слово 2.
+    do_reset;
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000000");
+    cfg_default(X"00000004");
+    mk_words(C_VLAN2_VERFIX, C_VLAN2_VERFIX'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    axi_rd(X"114", d);
+    REPORT "S2 HIT(0) = " & INTEGER'IMAGE(to_integer(unsigned(d))) SEVERITY NOTE;
+    check_counters("S2 protocol at lane 15");
+    -- S3: контроль, 1 тег: protocol = байт 27 = слово 1, lane 11 (внутри слова, не на краю)
+    do_reset;
+    set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"12B7", X"FFFF", X"80000000");
+    cfg_default(X"00000004");
+    mk_words(C_VLAN1, C_VLAN1'LENGTH, X"0000", FALSE, pkt, pn);
+    run_packet(pkt, pn);
+    wait_service;
+    check_counters("S3 one-tag control");
+    check_status('0','0',"Err#5 boundary");
+    end_test(10);
+    
+    ------------------------------------------------ T-011: разделение protocol и port по числу тегов
+    begin_test(11, "Err#5/4: protocol vs port separation matrix");
+    -- p: 0 = untagged (C_PC_A), 1 = один тег (C_VLAN1), 2 = два тега (C_VLAN2_VERFIX)
+    -- q: 0 = proto=0x11 точный, port wildcard   (protocol верен?)
+    --    1 = proto wildcard, port=0x12B7 точный (port верен?)
+    --    2 = proto wildcard, port=0x0000 точный (port обнулён?)
+    --    3 = proto=0x01 точный, port wildcard   (protocol из байта 27 = позиция одного тега?)
+    FOR p IN 0 TO 2 LOOP
+      FOR q IN 0 TO 3 LOOP
+        do_reset;
+        CASE q IS
+          WHEN 0 => set_rule(0, X"0800", X"FFFF", X"11", X"FF", X"0000", X"0000", X"80000000");
+          WHEN 1 => set_rule(0, X"0800", X"FFFF", X"00", X"00", X"12B7", X"FFFF", X"80000000");
+          WHEN 2 => set_rule(0, X"0800", X"FFFF", X"00", X"00", X"0000", X"FFFF", X"80000000");
+          WHEN OTHERS => set_rule(0, X"0800", X"FFFF", X"01", X"FF", X"0000", X"0000", X"80000000");
+        END CASE;
+        cfg_default(X"00000004");
+        CASE p IS
+          WHEN 0 => mk_words(C_PC_A, C_PC_A'LENGTH, X"0000", FALSE, pkt, pn);
+          WHEN 1 => mk_words(C_VLAN1, C_VLAN1'LENGTH, X"0000", FALSE, pkt, pn);
+          WHEN OTHERS => mk_words(C_VLAN2_VERFIX, C_VLAN2_VERFIX'LENGTH, X"0000", FALSE, pkt, pn);
+        END CASE;
+        run_packet(pkt, pn);
+        wait_service;
+        axi_rd(X"114", d);
+        REPORT "M p=" & INTEGER'IMAGE(p) & " q=" & INTEGER'IMAGE(q) &
+               " hit=" & INTEGER'IMAGE(to_integer(unsigned(d))) SEVERITY NOTE;
+      END LOOP;
+    END LOOP;
+    end_test(11);
 
     ------------------------------------------------------------------ итог
     FOR i IN 1 TO 5 LOOP WAIT UNTIL rising_edge(clk); END LOOP;
